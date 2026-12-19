@@ -1362,6 +1362,10 @@ body{font-family:var(--font-body);-webkit-font-smoothing:antialiased;text-render
 .welcome-actions .welcome-primary{background:var(--color-accent);color:var(--color-accent-ink)}
 .welcome-actions .welcome-secondary{border:1px solid var(--color-rule);color:var(--color-ink)}
 .welcome-fine{margin:18px 0 0!important;font-size:12px!important;color:var(--color-muted)!important}
+
+/* HTML-in-Canvas welcome card (progressive enhancement) */
+.welcome-stage{display:block;width:min(608px,calc(100% + 48px));margin:-24px;touch-action:manipulation}
+.welcome-stage>.welcome-card{width:auto;margin:24px;box-shadow:none}
 @keyframes welcome-in{from{opacity:0}to{opacity:1}}
 @media(max-width:760px){
  .help-button{width:40px;min-width:40px}
@@ -3139,6 +3143,35 @@ window.SPATIAL_CONTEXT={"schemaVersion":1,"checkedAt":"2026-10-16T05:50:52.71937
     if(request!==weatherRequest)return;if(response.weather||response.air)weatherCache.set(key,response);$('refresh-weather').disabled=false;$('weather-status').textContent=status.join(' | ')+' | Retrieved '+dateTime(response.time);}
   $('refresh-weather').addEventListener('click',()=>loadEnvironment(true));$('weather-centre').addEventListener('click',()=>{if(!map){toast('Map is unavailable.');return;}const centre=map.getCenter();weatherPoint={lat:centre.lat,lng:centre.lng,name:'Selected map centre'};loadEnvironment();});
   renderZoneList();
+
+  // HTML-in-Canvas (WICG): draw the live welcome card into a canvas with a pointer tilt and glare.
+  // The card stays real, focusable DOM; unsupported browsers or reduced motion keep the plain card.
+  function enhanceWelcomeCard(){
+    const card=document.querySelector('#welcome .welcome-card');
+    if(!card||!('drawElementImage' in CanvasRenderingContext2D.prototype)||!('requestPaint' in HTMLCanvasElement.prototype)||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const PAD=24,stage=document.createElement('canvas');stage.className='welcome-stage';stage.setAttribute('content','drawable');
+    card.setAttribute('drawable','');card.replaceWith(stage);stage.appendChild(card);
+    const ctx=stage.getContext('2d');let tilt={x:0,y:0},target={x:0,y:0},glare=0,glareTarget=0,ready=false;
+    function size(){const dpr=devicePixelRatio||1;const w=stage.clientWidth,h=card.offsetHeight+PAD*2;stage.style.height=h+'px';stage.width=Math.round(w*dpr);stage.height=Math.round(h*dpr);stage.requestPaint();}
+    new ResizeObserver(size).observe(card);new ResizeObserver(size).observe(stage);
+    stage.addEventListener('pointermove',e=>{const r=stage.getBoundingClientRect();target={x:(e.clientX-r.left)/r.width-.5,y:(e.clientY-r.top)/r.height-.5};glareTarget=1;stage.requestPaint();});
+    stage.addEventListener('pointerleave',()=>{target={x:0,y:0};glareTarget=0;stage.requestPaint();});
+    stage.onpaint=()=>{
+      const dpr=devicePixelRatio||1,w=card.offsetWidth,h=card.offsetHeight;if(!w||!h)return;
+      tilt.x+=(target.x-tilt.x)*.14;tilt.y+=(target.y-tilt.y)*.14;glare+=(glareTarget-glare)*.12;
+      ctx.reset();ctx.scale(dpr,dpr);
+      const cx=PAD+w/2,cy=PAD+h/2,ax=tilt.x*.035,ay=tilt.y*.035;
+      ctx.translate(cx,cy);ctx.transform(1-Math.abs(ax)*.6,ay*.5,ax*.5,1-Math.abs(ay)*.6,0,0);ctx.translate(-w/2,-h/2);
+      ctx.shadowColor='rgba(20,40,35,.32)';ctx.shadowBlur=48;ctx.shadowOffsetX=-tilt.x*18;ctx.shadowOffsetY=18-tilt.y*12;
+      try{ctx.drawElementImage(card,0,0,w,h);}catch{return;}
+      ctx.shadowColor='transparent';
+      if(glare>.01){ctx.save();ctx.beginPath();ctx.roundRect(0,0,w,h,24);ctx.clip();const g=ctx.createRadialGradient((tilt.x+.5)*w,(tilt.y+.5)*h,0,(tilt.x+.5)*w,(tilt.y+.5)*h,Math.max(w,h)*.7);g.addColorStop(0,'rgba(255,255,255,'+(.22*glare)+')');g.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.restore();}
+      if(Math.abs(target.x-tilt.x)+Math.abs(target.y-tilt.y)+Math.abs(glareTarget-glare)>.002)stage.requestPaint();
+      if(!ready){ready=true;document.body.dataset.htmlInCanvas='on';}
+    };
+    size();
+  }
+  try{enhanceWelcomeCard();}catch(error){console.warn('HTML-in-Canvas enhancement skipped:',error.message);}
   function welcome(open){$('welcome').hidden=!open;if(open)$('welcome-start').focus();else store.set('welcomed',true);}
   $('help-btn').addEventListener('click',()=>welcome(true));$('welcome-start').addEventListener('click',()=>{welcome(false);if(window.innerWidth>760){layerPanel(true);panelTab('zones');}});$('welcome-sources').addEventListener('click',()=>{welcome(false);navigate('sources');});$('welcome').addEventListener('click',e=>{if(e.target===$('welcome'))welcome(false);});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('welcome').hidden)welcome(false);});
   if(!store.get('welcomed',false)&&!location.hash.slice(1).match(/sources|catalog|policies|scenario|environment/))welcome(true);
